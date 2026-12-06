@@ -605,6 +605,20 @@ class FilteredLexer(object):
     def __init__(self, lexer):
         self.lexer = lexer
         self.last_token = None
+        # Fix 159 (CVE-2025-55343 Quipux): expression-level brace tracking.
+        # PHP lets `?>` terminate any expression (`<?= ${'a'.$b} ?>`,
+        # `<?= $row->{$col} ?>`).  The close-tag rewrite below drops the tag
+        # after RBRACE because statement blocks (`if (...) { } ?>`,
+        # `function f() { } ?>`) have no empty-statement production — but an
+        # EXPRESSION brace (`${expr}`, `$o->{$k}`, closure/match body) needs
+        # the semicolon, otherwise the following inline HTML breaks the
+        # parse (`invalid syntax` at the next attribute, Quipux
+        # adm_archivo_nivel.php:139 / adm_trd_nivel.php:139).
+        self._brace_expr = []
+        self._last_brace_expr = False
+        self._prev_sig = None
+        self._paren_heads = []
+        self._last_paren_head = None
 
     @property
     def lineno(self):
@@ -664,8 +678,16 @@ class FilteredLexer(object):
             if t.type == 'CLOSE_TAG':
                 if self.last_token and \
                        self.last_token.type in ('OPEN_TAG', 'SEMI', 'COLON',
-                                                'LBRACE', 'RBRACE'):
+                                                'LBRACE'):
                     # Dont insert semicolons after these tokens.
+                    pass
+                elif self.last_token and self.last_token.type == 'RBRACE':
+                    # Fix 159: only EXPRESSION-level braces are terminated by
+                    # the close tag (`${...}`, `$o->{$k}`, closure / match
+                    # body).  Statement blocks keep the historical drop.
+                    if self._last_brace_expr:
+                        t.type = 'SEMI'
+                        break
                     pass
                 else:
                     # Rewrite close tag as a semicolon.
@@ -674,8 +696,48 @@ class FilteredLexer(object):
 
             t = self.next_lexer_token()
 
+        if t is not None:
+            self._track_brace(t.type)
         self.last_token = t
         return t
+
+    def _track_brace(self, tt):
+        """Fix 159: classify each `{` as expression-level or statement-level.
+
+        `${` (previous significant token DOLLAR), and a `{` that follows the
+        parameter list of an anonymous function / closure `use (...)` list /
+        `match (...)` are expression braces.  Everything else (`if (...) {`,
+        `class X {`, `function f() {`, `try {`, `namespace X {`) is a
+        statement block.  `_last_brace_expr` records the kind of the most
+        recently closed brace for the CLOSE_TAG rewrite above."""
+        if tt == 'LBRACE':
+            # `${`, `->{$k}` / `?->{$k}` are expression braces; a `{` right
+            # after a parameter list is one only for closures / use-lists /
+            # match.  Everything else is a statement block.
+            expr_level = (self._prev_sig in ('DOLLAR', 'OBJECT_OPERATOR',
+                                             'NULLSAFE_OBJECT_OPERATOR')
+                          or (self._prev_sig == 'RPAREN'
+                              and self._last_paren_head in ('FUNCTION', 'AND', 'USE', 'MATCH')))
+            self._brace_expr.append(expr_level)
+            self._prev_sig = tt
+            return
+        if tt == 'RBRACE':
+            # The matching `}` of a string interpolation (`"{$a}"` CURLY_OPEN /
+            # `"${a}"` DOLLAR_OPEN_CURLY_BRACES) carries a sentinel, so it
+            # never pops the brace of an enclosing block/closure by mistake.
+            kind = self._brace_expr.pop() if self._brace_expr else False
+            self._last_brace_expr = (kind is True)
+            self._prev_sig = tt
+            return
+        if tt in ('CURLY_OPEN', 'DOLLAR_OPEN_CURLY_BRACES'):
+            self._brace_expr.append('encaps')
+            self._prev_sig = tt
+            return
+        if tt == 'LPAREN':
+            self._paren_heads.append(self._prev_sig)
+        elif tt == 'RPAREN':
+            self._last_paren_head = self._paren_heads.pop() if self._paren_heads else None
+        self._prev_sig = tt
 
     # Iterator interface
     def __iter__(self):
