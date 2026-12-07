@@ -46,26 +46,22 @@ def test_whitespace():
     eq_tokens(input, expected, ignore=())
 
 def test_open_close_tags():
+    # Fix 161: `<%` / `%>` / `<%=` are not PHP tags any more (ASP tags were
+    # removed in PHP 7.0) — they lex as plain inline HTML, like a JS template
+    # inside a .tpl.php does for the real engine.
     input = '<? ?> <% %> <?php ?> <?= ?> <%= %>'
     expected = [
         ('OPEN_TAG', '<?'),
         ('WHITESPACE', ' '),
         ('CLOSE_TAG', '?>'),
-        ('INLINE_HTML', ' '),
-        ('OPEN_TAG', '<%'),
-        ('WHITESPACE', ' '),
-        ('CLOSE_TAG', '%>'),
-        ('INLINE_HTML', ' '),
+        ('INLINE_HTML', ' <% %> '),
         ('OPEN_TAG', '<?php '),
         ('CLOSE_TAG', '?>'),
         ('INLINE_HTML', ' '),
         ('OPEN_TAG_WITH_ECHO', '<?='),
         ('WHITESPACE', ' '),
         ('CLOSE_TAG', '?>'),
-        ('INLINE_HTML', ' '),
-        ('OPEN_TAG_WITH_ECHO', '<%='),
-        ('WHITESPACE', ' '),
-        ('CLOSE_TAG', '%>'),
+        ('INLINE_HTML', ' <%= %>'),
     ]
     eq_tokens(input, expected, ignore=())
 

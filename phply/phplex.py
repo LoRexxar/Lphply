@@ -313,20 +313,30 @@ def t_php_COMMENT(t):
 # Escaping from HTML
 
 def t_OPEN_TAG(t):
-    r'<[?%](([Pp][Hh][Pp][ \t\r\n]?)|=)?'
+    # Fix 161 (CVE-2026-126431 OpenEMR corpus): `<%` / `<%=` are no longer PHP
+    # open tags.  ASP tags were removed in PHP 7.0 (asp_tags ini gone), so a
+    # JS/Underscore template inside a .tpl.php —
+    #   portal/patient/templates/Onsite*ListView.tpl.php:75
+    #       <% items.each(function(item) { %>
+    # — is literal inline HTML for PHP 7+.  Treating `<%` as an open tag fed
+    # the template's JavaScript to the PHP grammar (SyntaxError, whole file
+    # dropped) or, where it happened to parse, produced a bogus PHP AST out of
+    # template code.  Only `<?php`, `<?=` and the short `<?` remain.
+    r'<\?(([Pp][Hh][Pp][ \t\r\n]?)|=)?'
     if '=' in t.value: t.type = 'OPEN_TAG_WITH_ECHO'
     t.lexer.lineno += t.value.count("\n")
     t.lexer.begin('php')
     return t
 
 def t_php_CLOSE_TAG(t):
-    r'[?%]>\r?\n?'
+    # Fix 161: `%>` closes nothing in PHP 7+ (see t_OPEN_TAG above).
+    r'\?>\r?\n?'
     t.lexer.lineno += t.value.count("\n")
     t.lexer.begin('INITIAL')
     return t
 
 def t_INLINE_HTML(t):
-    r'([^<]|<(?![?%]))+'
+    r'([^<]|<(?!\?))+'
     t.lexer.lineno += t.value.count("\n")
     return t
 

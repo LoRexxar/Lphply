@@ -77,3 +77,54 @@ def test_interface_declaration_still_a_declaration():
     assert any(isinstance(n, phpast.Interface) and n.name == 'Foo' for n in tree)
 
 
+# --- b) `<%` is not a PHP open tag ---------------------------------------------
+
+def test_underscore_template_is_inline_html():
+    code = ("<?php\n$this->display('_Header.tpl.php');\n?>\n"
+            "<tbody>\n<% items.each(function(item) { %>\n"
+            "<tr id=\"<%= _.escape(item.get('id')) %>\">\n<% }); %>\n")
+    tree = _parse(code)
+    html = [n for n in _walk(tree) if isinstance(n, phpast.InlineHTML)]
+    assert any('<% items.each(function(item) { %>' in n.data for n in html)
+    assert any('<%= _.escape(item.get(\'id\')) %>' in n.data for n in html)
+    # nothing from the template became PHP: no FunctionCall named like JS
+    assert not any(isinstance(n, phpast.FunctionCall) and n.name == 'each' for n in _walk(tree))
+
+
+def _tokens(code):
+    lx = phplex.full_lexer.clone()
+    lx.input(code)
+    out = []
+    while True:
+        t = lx.token()
+        if not t:
+            break
+        out.append((t.type, t.value))
+    return out
+
+
+def test_asp_tags_do_not_open_php():
+    types = _tokens("<?php echo 1; ?>\n<% echo 2; %>\n<%= 3 %>\n")
+    assert ('OPEN_TAG_WITH_ECHO', '<?=') not in types
+    assert ('OPEN_TAG_WITH_ECHO', '<%=') not in types
+    assert ('OPEN_TAG', '<%') not in types
+    assert ('CLOSE_TAG', '%>') not in types
+    assert [v.rstrip('\n') for ty, v in types if ty == 'CLOSE_TAG'] == ['?>']
+    assert sum(1 for ty, v in types if ty == 'INLINE_HTML' and '<% echo 2; %>' in v) == 1
+
+
+def test_short_and_echo_tags_untouched():
+    tags = [t for t in _tokens("x<?= $a ?>y<?= $b ?><? echo $c; ?>z<?php echo $d; ?>")
+            if t[0] in ('OPEN_TAG', 'OPEN_TAG_WITH_ECHO', 'CLOSE_TAG')]
+    assert tags == [
+        ('OPEN_TAG_WITH_ECHO', '<?='),
+        ('CLOSE_TAG', '?>'),
+        ('OPEN_TAG_WITH_ECHO', '<?='),
+        ('CLOSE_TAG', '?>'),
+        ('OPEN_TAG', '<?'),
+        ('CLOSE_TAG', '?>'),
+        ('OPEN_TAG', '<?php '),
+        ('CLOSE_TAG', '?>'),
+    ]
+
+
