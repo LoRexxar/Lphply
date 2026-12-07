@@ -2699,7 +2699,12 @@ def p_static_expr_unary(p):
 
 # Soft-reserved words that remain legal as namespace segments / class names
 # (PHP only hard-reserves class names list, not enum/trait/etc. in namespaces).
-SOFT_RESERVED_IN_NAMES = ('ENUM', 'TRAIT', 'MATCH', 'MIXED', 'READONLY', 'NEVER', 'LIST', 'ARRAY')
+# Fix 161 (CVE-2026-126431 OpenEMR corpus): INTERFACE joins the list —
+# `use OpenEMR\ClinicalDecisionRules\Interface\ControllerRouter;`
+# (interface/reports/cdr_log.php:19) is valid PHP 7+ (context-sensitive lexer)
+# and the whole file was dropped from the graph on the keyword.
+SOFT_RESERVED_IN_NAMES = ('ENUM', 'TRAIT', 'MATCH', 'MIXED', 'READONLY', 'NEVER', 'LIST', 'ARRAY',
+                          'INTERFACE')
 
 def p_namespace_name(p):
     '''namespace_name : namespace_name NS_SEPARATOR STRING
@@ -2720,7 +2725,8 @@ def p_soft_reserved_name(p):
                           | READONLY
                           | NEVER
                           | LIST
-                          | ARRAY'''
+                          | ARRAY
+                          | INTERFACE'''
     p[0] = p[1]
 
 def p_encaps_list(p):
