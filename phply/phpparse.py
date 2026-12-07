@@ -2596,6 +2596,19 @@ def p_static_scalar_concat(p):
     '''static_scalar : static_scalar CONCAT static_scalar'''
     p[0] = ast.BinaryOp('.', p[1], p[3], lineno=p.lineno(2))
 
+def p_static_scalar_coalesce(p):
+    # Fix 161 (CVE-2026-126431 OpenEMR corpus): `??` in constant expressions —
+    # FhirObservation*PreferenceService.php:42
+    #   private const LOINC_SYSTEM = FhirCodeSystemConstants::LOINC ?? 'http://loinc.org';
+    # PHP 7+ admits the null-coalescing operator in const / parameter-default
+    # expressions; static_scalar only knew `.` (plus unary +/-).  Mixed with
+    # `.` the precedence table decides (COALESCE is ('right', COALESCE), the
+    # CONCAT rule carries no level): `a . b ?? c` -> `(a . b) ?? c` and
+    # `a ?? b . c` -> `a ?? (b . c)` — the shape the expr-level rules give and
+    # the PHP shape (`.` binds tighter than `??`).
+    'static_scalar : static_scalar COALESCE static_scalar'
+    p[0] = ast.BinaryOp('??', p[1], p[3], lineno=p.lineno(2))
+
 def p_static_scalar_array(p):
     '''static_scalar : ARRAY LPAREN static_array_pair_list RPAREN
                      | LBRACKET static_array_pair_list RBRACKET'''

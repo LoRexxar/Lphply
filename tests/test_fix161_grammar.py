@@ -167,3 +167,72 @@ def test_double_subscript_on_array_literal():
     _parse("<?php\n$x = [1, 2][0][1];\n")
 
 
+# --- d) `??` in constant expressions -------------------------------------------
+
+def test_coalesce_in_class_const():
+    code = ("<?php\nclass FhirObservationCareExperiencePreferenceService {\n"
+            "    private const CATEGORY_CODE = 'care-experience-preference';\n"
+            "    private const LOINC_SYSTEM = FhirCodeSystemConstants::LOINC ?? 'http://loinc.org';\n}\n")
+    tree = _parse(code)
+    coalesce = _first(tree, phpast.BinaryOp, op='??')
+    assert 'FhirCodeSystemConstants' in repr(coalesce.left)
+
+
+def test_coalesce_in_top_level_const_and_default():
+    tree = _parse("<?php\nconst X = A::B ?? 'd';\nfunction f($p = A::B ?? ['k'], $q = null) {}\n")
+    assert sum(1 for n in _walk(tree) if isinstance(n, phpast.BinaryOp) and n.op == '??') == 2
+
+
+def test_coalesce_precedence_against_concat_in_const():
+    # PHP: `.` binds tighter than `??` (`.` sits above `??` in the PHP 8 table),
+    # so the right operand of `??` absorbs a concatenation and a concatenation
+    # absorbs a `??` on its right — the same shape the expr-level rules give.
+    t1 = _parse("<?php\nconst P = 'a' . 'b' ?? 'c';\n")
+    top = _first(t1, phpast.BinaryOp, op='??')
+    assert isinstance(top.left, phpast.BinaryOp) and top.left.op == '.'
+    t2 = _parse("<?php\nconst Q = 'a' ?? 'b' . 'c';\n")
+    top2 = _first(t2, phpast.BinaryOp, op='??')
+    assert isinstance(top2.right, phpast.BinaryOp) and top2.right.op == '.'
+    # the expr-level rules give the identical shape
+    e2 = _parse("<?php\n$x = 'a' ?? 'b' . 'c';\n")
+    assert repr(_first(e2, phpast.BinaryOp, op='??')) == repr(top2)
+
+
+def test_const_expr_untouched():
+    tree = _parse("<?php\nclass K { const A = 1 + 2; const B = 'x' . 'y'; const C = [1, 'k' => 2];"
+                  " const D = -1; const E = self::A; }\n")
+    assert any(isinstance(n, phpast.ClassConstants) for n in _walk(tree))
+
+
+# --- the seven real files --------------------------------------------------------
+
+OE = "/tmp/cve-2026-124450/oe-sparse/"
+REAL_FILES = [
+    "interface/reports/cdr_log.php",
+    "portal/patient/templates/OnsiteActivityViewListView.tpl.php",
+    "portal/patient/templates/OnsiteDocumentListView.tpl.php",
+    "portal/patient/templates/OnsitePortalActivityListView.tpl.php",
+    "src/Services/FHIR/FhirMedicationService.php",
+    "src/Services/FHIR/Observation/FhirObservationCareExperiencePreferenceService.php",
+    "src/Services/FHIR/Observation/FhirObservationTreatmentInterventionPreferenceService.php",
+]
+
+
+@pytest.mark.parametrize("rel", REAL_FILES)
+def test_real_corpus_file_parses(rel):
+    path = OE + rel
+    if not os.path.isfile(path):
+        pytest.skip("OpenEMR sparse tree not present")
+    with open(path, encoding='utf-8', errors='replace') as f:
+        tree = _parse(f.read())
+    assert tree
+
+
+def test_real_template_file_yields_no_php_from_template():
+    path = OE + "portal/patient/templates/OnsiteActivityViewListView.tpl.php"
+    if not os.path.isfile(path):
+        pytest.skip("OpenEMR sparse tree not present")
+    with open(path, encoding='utf-8', errors='replace') as f:
+        tree = _parse(f.read())
+    assert not any(isinstance(n, phpast.FunctionCall) and n.name == 'each' for n in _walk(tree))
+    assert any(isinstance(n, phpast.InlineHTML) and '<%' in n.data for n in _walk(tree))
