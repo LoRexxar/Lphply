@@ -1363,6 +1363,33 @@ def p_expr_objectop(p):
             result = ast.StringOffset(result, dim_value, lineno=dim_lineno)
     p[0] = result
 
+
+def p_variable_expr_member_call_offset(p):
+    # Fix 160 (CVE-2026-126431 OpenEMR corpus): `(new Foo())->bar($a, $b)['key']`
+    # — array dereference on the result of a `->` member/method access whose
+    # base is an expr-level chain (a parenthesised `new`, or PHP 8.4's bare
+    # `new Foo()->bar()`).  `$obj->m()[k]` rides the variable-level chain
+    # rules (member_chain → `variable LBRACKET dim_offset`), but a `new`-based
+    # chain is built by p_expr_objectop at expr level, where the trailing `[`
+    # had no production: EncounterccdadispatchTable.php:2063
+    #   $row['code_text'] = (new CodeTypesService())->resolveCode($row['code'], $row['code_type'])['code_text'] ?? null;
+    # died at the `[` and the whole 3700-line file never entered the graph.
+    # Grammar-only admission.  In the `expr OBJECT_OPERATOR object_property
+    # method_or_not .` state LBRACKET had no action (always a syntax error), so
+    # the shift is conflict-free; ArrayOffset wraps the MethodCall /
+    # ObjectProperty exactly like the `variable : variable LBRACKET ...` arm
+    # does for `$obj->m()[k]`.  The rule is kept at expr level on purpose: a
+    # first attempt reduced it to `variable` (`variable : expr OBJECT_OPERATOR
+    # ...`), which adds `expr` to every state expecting a variable and LALR
+    # merging then broke `foreach ($a as [$x, $y])` list destructuring plus 24
+    # frozen-corpus files (hm-cms/misp/osticket/phplist/microweber) — the
+    # pytest corpus gate caught it.  Continuations after the subscript ride
+    # the existing expr rules (`?? null`, further `->`); a second subscript
+    # directly on the result is not admitted (not in any corpus so far).
+    'expr : expr OBJECT_OPERATOR object_property method_or_not LBRACKET dim_offset RBRACKET'
+    p[0] = ast.ArrayOffset(_build_member_chain(p[1], p[3], p[4], [], p.lineno(2)),
+                           p[6], lineno=p.lineno(5))
+
 def p_expr_nullsafe_objectop(p):
     'expr : expr NULLSAFE_OBJECT_OPERATOR object_property method_or_not'
     name, _dims = p[3]
