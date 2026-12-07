@@ -128,3 +128,42 @@ def test_short_and_echo_tags_untouched():
     ]
 
 
+# --- c) subscript on a short-array literal ---------------------------------------
+
+def test_array_literal_subscript():
+    tree = _parse("<?php\n$x = ['a' => 1]['a'];\n")
+    off = _first(tree, phpast.ArrayOffset)
+    assert isinstance(off.node, phpast.Array)
+
+
+def test_array_literal_subscript_gt_shape():
+    code = ("<?php\n$map = [\n            '12' => ['puff', 'C42944']\n"
+            "        ][$dataRecord['form']] ?? ['', ''];\n")
+    tree = _parse(code)
+    off = _first(tree, phpast.ArrayOffset)
+    assert isinstance(off.node, phpast.Array)
+    assert isinstance(off.expr, phpast.ArrayOffset)      # $dataRecord['form']
+    coalesce = _first(tree, phpast.BinaryOp, op='??')
+    assert isinstance(coalesce.left, phpast.ArrayOffset)
+
+
+def test_array_literal_subscript_in_expr_positions():
+    for code in ["$y = [1, 2][0] + 1;", "f(['k' => 'v']['k']);", "return [1, 2][1];",
+                 "echo [1][0];"]:
+        tree = _parse("<?php\n" + code + "\n")
+        assert tree
+
+
+def test_list_destructuring_untouched():
+    # regression guard (the reason the rule lives at expr level, see Fix 160):
+    tree = _parse("<?php\n[$a, $b] = [1, 2];\nforeach ($rows as [$x, $y]) {}\n"
+                  "['k' => $c] = $arr;\n")
+    assert any(isinstance(n, phpast.ListAssignment) for n in _walk(tree))
+
+
+@pytest.mark.xfail(strict=True, reason="double subscript on a short-array literal "
+                   "(`[1][0][0]`) is not admitted — not in any corpus so far")
+def test_double_subscript_on_array_literal():
+    _parse("<?php\n$x = [1, 2][0][1];\n")
+
+

@@ -1984,6 +1984,23 @@ def p_array_literal(p):
     'array_literal : LBRACKET array_pair_list RBRACKET'
     p[0] = ast.Array(p[2], lineno=p.lineno(1))
 
+def p_expr_array_literal_offset(p):
+    # Fix 161 (CVE-2026-126431 OpenEMR corpus): `[...][$k]` — a direct
+    # subscript on a short-array literal (PHP 5.5+ dereferencable syntax):
+    #   FhirMedicationService.php:122-123
+    #       [... '12' => ['puff', 'C42944']
+    #       ][$dataRecord['form']] ?? ['', ''];
+    # The `array(...)[...]` form rides `variable : ARRAY LPAREN ... LBRACKET
+    # dim_offset RBRACKET` (Fix 108); the short form had no production and the
+    # file died at the second `[`.  Grammar-only admission, kept at expr level
+    # like Fix 160 (a `variable`-level rule would put `[`-led exprs into every
+    # variable state and LALR-merge with list destructuring).  In the
+    # `expr : array_literal .` state the only other action was the EQUALS
+    # shift of list assignment, so the LBRACKET shift is conflict-free.
+    # ArrayOffset wraps the literal exactly like the `array()` form does.
+    'expr : array_literal LBRACKET dim_offset RBRACKET'
+    p[0] = ast.ArrayOffset(p[1], p[3], lineno=p.lineno(2))
+
 def p_array_pair_list(p):
     '''array_pair_list : empty
                        | non_empty_array_pair_list possible_comma'''
